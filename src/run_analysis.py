@@ -49,7 +49,7 @@ def run_full_analysis(assumptions_path: str = "assumptions.yaml", allow_unresolv
 
     mechanisms_revenue = {
         "fixed_ppa": fixed_ppa_revenue(a, energy, captured, op_years),
-        "two_sided_cfd": two_sided_cfd_revenue(a, energy, captured, op_years)["revenue_eur"],
+        "two_sided_cfd": two_sided_cfd_revenue(a, energy, captured, op_years, sim["baseload_paths"])["revenue_eur"],
         "multi_criteria": multi_criteria_revenue(a, energy, captured, op_years)["revenue_eur"],
     }
 

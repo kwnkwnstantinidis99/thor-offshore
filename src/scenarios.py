@@ -93,11 +93,27 @@ def fixed_ppa_revenue(
     return revenue
 
 
+def _merchant_price(assumptions: dict, price: np.ndarray, i: int) -> np.ndarray:
+    """Price the producer realises when NOT covered by the CfD (post-cap /
+    post-term). curtailment.mode: off | floor_at_zero. With floor_at_zero the
+    producer curtails at negative prices (revenue >= 0) and loses
+    energy_loss_share of output (growing by energy_loss_growth_per_year)
+    in negative-price hours."""
+    cfg = assumptions.get("curtailment", {"mode": "off"})
+    if cfg["mode"] == "off":
+        return price
+    if cfg["mode"] != "floor_at_zero":
+        raise NotImplementedError(f"curtailment.mode = '{cfg['mode']}'")
+    loss = cfg["energy_loss_share"] * (1 + cfg["energy_loss_growth_per_year"]) ** i
+    return np.maximum(price, 0.0) * (1 - min(loss, 1.0))
+
+
 def two_sided_cfd_revenue(
     assumptions: dict,
     energy_mwh_by_year: dict[int, float],
     captured_price_paths: np.ndarray,   # [iterations, n_years]
     years: list[int],
+    reference_price_paths: np.ndarray | None = None,   # [iterations, n_years] baseload (system) price
 ) -> dict:
     """Returns:
       revenue_eur          -> [iterations, n_years] producer revenue
@@ -120,6 +136,23 @@ def two_sided_cfd_revenue(
         raise NotImplementedError("Only clawback_survives_cap: false is implemented.")
     settle_partial_year = cfg["settle_partial_year"]
 
+    # v0.4: settlement reference. "captured" = old behaviour (settle on the
+    # producer's own captured price -> revenue always = strike). "annual_prior_year"
+    # = Thor tender Annex 3: reference price is the simple average of the PREVIOUS
+    # year's spot (baseload), so the producer keeps basis risk (captured vs reference)
+    # and no premium is paid when the reference is <= 0.
+    ref_mode = cfg.get("settlement_reference", "captured")
+    if ref_mode == "annual_prior_year":
+        if reference_price_paths is None:
+            raise ValueError("settlement_reference = annual_prior_year needs reference_price_paths")
+        ref_paths = np.empty_like(reference_price_paths)
+        ref_paths[:, 0] = reference_price_paths[:, 0]      # approximation: no pre-COD year simulated
+        ref_paths[:, 1:] = reference_price_paths[:, :-1]
+    elif ref_mode == "captured":
+        ref_paths = captured_price_paths
+    else:
+        raise NotImplementedError(f"settlement_reference = '{ref_mode}'")
+
     energy = _energy_array(energy_mwh_by_year, years)  # [n_years]
     iterations, n_years = captured_price_paths.shape
 
@@ -137,12 +170,15 @@ def two_sided_cfd_revenue(
 
         market_revenue_t = energy[i] * captured_price_paths[:, i]
         # Gap this year IF the CfD were active for the full year:
-        full_year_state_flow = (captured_price_paths[:, i] - strike_t) * energy[i]
+        full_year_state_flow = (ref_paths[:, i] - strike_t) * energy[i]
+        if ref_mode == "annual_prior_year":
+            full_year_state_flow = np.where(ref_paths[:, i] <= 0.0, 0.0, full_year_state_flow)
 
         cfd_applies_this_year = active & within_term
 
         # --- Iterations where the CfD is already terminated, or term has expired: pure merchant ---
-        revenue[~cfd_applies_this_year, i] = market_revenue_t[~cfd_applies_this_year]
+        merchant_p = _merchant_price(assumptions, captured_price_paths[:, i], i)
+        revenue[~cfd_applies_this_year, i] = (merchant_p * energy[i])[~cfd_applies_this_year]
         state_flow[~cfd_applies_this_year, i] = 0.0
 
         # --- Iterations where the CfD is still active this year ---
@@ -160,7 +196,11 @@ def two_sided_cfd_revenue(
 
             # --- Non-crossing iterations: full year settles at strike price ---
             idx_no_cross = idx_active[~crossing]
-            revenue[idx_no_cross, i] = strike_t * energy[i]
+            if ref_mode == "captured":
+                revenue[idx_no_cross, i] = strike_t * energy[i]
+            else:   # producer sells at its captured price and settles the reference-price gap
+                revenue[idx_no_cross, i] = (captured_price_paths[idx_no_cross, i] * energy[i]
+                                            - full_year_state_flow[idx_no_cross])
             state_flow[idx_no_cross, i] = full_year_state_flow[idx_no_cross]
             running_total[idx_no_cross] = would_be_total[~crossing]
 
@@ -175,10 +215,11 @@ def two_sided_cfd_revenue(
                 else:
                     frac = 1.0  # whole crossing year still settles at strike, cap is simply exceeded
 
-                revenue[idx_cross, i] = (
-                    frac * strike_t * energy[i]
-                    + (1 - frac) * captured_price_paths[idx_cross, i] * energy[i]
-                )
+                if ref_mode == "captured":
+                    cfd_part = strike_t * energy[i]
+                else:
+                    cfd_part = captured_price_paths[idx_cross, i] * energy[i] - flow_cross
+                revenue[idx_cross, i] = frac * cfd_part + (1 - frac) * merchant_p[idx_cross] * energy[i]
                 state_flow[idx_cross, i] = frac * flow_cross  # only the pre-cap portion is paid/owed
                 running_total[idx_cross] = prior_cross + state_flow[idx_cross, i]
 

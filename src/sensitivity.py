@@ -38,9 +38,9 @@ _MECHANISM_ONLY_PATHS = {
 }
 
 _REVENUE_FN = {
-    "fixed_ppa": fixed_ppa_revenue,
-    "two_sided_cfd": lambda a, e, c, y: two_sided_cfd_revenue(a, e, c, y)["revenue_eur"],
-    "multi_criteria": lambda a, e, c, y: multi_criteria_revenue(a, e, c, y)["revenue_eur"],
+    "fixed_ppa": lambda a, e, c, y, ref=None: fixed_ppa_revenue(a, e, c, y),
+    "two_sided_cfd": lambda a, e, c, y, ref=None: two_sided_cfd_revenue(a, e, c, y, ref)["revenue_eur"],
+    "multi_criteria": lambda a, e, c, y, ref=None: multi_criteria_revenue(a, e, c, y)["revenue_eur"],
 }
 
 
@@ -52,7 +52,7 @@ def _mean_npv(assumptions: dict, mechanism: str) -> float:
     captured = sim["captured_paths"]
     energy = cost_schedule["energy_mwh"]
 
-    revenue = _REVENUE_FN[mechanism](assumptions, energy, captured, op_years)
+    revenue = _REVENUE_FN[mechanism](assumptions, energy, captured, op_years, sim["baseload_paths"])
     result = evaluate_mechanism(assumptions, cost_schedule, revenue, op_years)
     return float(np.mean(result["npv_eur"]))
 

@@ -111,6 +111,15 @@ market:
   capture_rate_annual_decline: 0.002   # [ESTIMATED] cannibalisation trend
   negative_price_hours_share: 0.02     # [PLACEHOLDER]
 
+# Merchant-period curtailment (v0.4). Applies ONLY when the producer is not
+# covered by the CfD (after cap termination / term end). Under the CfD the
+# producer nets the strike regardless; whether support is withheld in
+# negative-price hours is [UNVERIFIED] for Thor.
+curtailment:
+  mode: "floor_at_zero"            # off | floor_at_zero  [ANALYST CHOICE: producer does not run at negative prices]
+  energy_loss_share: 0.02          # [PLACEHOLDER] share of energy lost in negative-price hours
+  energy_loss_growth_per_year: 0.03 # [PLACEHOLDER] cannibalisation: negative hours become more frequent
+
 # -----------------------------------------------------------------------------
 # 7. Stochastic DK1 price model (Ornstein-Uhlenbeck) — src/price_model.py
 # -----------------------------------------------------------------------------
@@ -199,10 +208,14 @@ contracts:
     # out when the captured market price dips below ~zero.
     strike_price_eur_per_mwh: 0.013423 # [CONFIRMED] DKK 0.1/MWh / 7.45 DKK-per-EUR, unrounded
     strike_indexation_rate: 0.00
-    term_years: 30                      # [CONFIRMED] full 30yr concession
+    term_years: 20                      # [REPORTED, verify ens.dk/media/7739] CfD support period 20y from first kWh of last turbine (licence itself is 30y)
+    settlement_reference: "annual_prior_year"   # [REPORTED, verify] tender Annex 3: simple avg of previous year's spot; "captured" = old v0.3 behaviour
 
     # RELABELED (was [PLACEHOLDER], value was already correct)
-    cumulative_payment_cap_eur: 375_838_926   # [CONFIRMED] DKK 2.8bn / 7.45 DKK-per-EUR, unrounded
+    # DKK 2.8bn is in 2018 prices and indexed [REPORTED]. Model is real 2024 EUR, so the cap is
+    # scaled by CPI 2024/2018 = 100/86.0359 = 1.16228 (Danish CPI, data/dk_cpi_index.csv).
+    # [ESTIMATED] the actual contractual index may differ from CPI.
+    cumulative_payment_cap_eur: 436_839_652   # = 375_838_926 * 100/86.0359
 
     cap_accounting: "net"                     # [CONFIRMED] analyst decision
     on_cap_reached: "terminate_to_merchant"   # [CONFIRMED] analyst decision
